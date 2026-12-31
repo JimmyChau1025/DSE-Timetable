@@ -1,0 +1,14 @@
+{
+  "name": "DSE 衝刺規劃小管家",
+  "short_name": "DSE Planner",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#FFFDF9",
+  "theme_color": "#4F46E5",
+  "icons": [
+    { "src": "./app-icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "./app-icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

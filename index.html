@@ -1,0 +1,961 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>DSE 衝刺規劃小管家</title>
+  <meta name="theme-color" content="#4F46E5" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./app-icon-192.png" />
+  <link rel="apple-touch-icon" sizes="192x192" href="./app-icon-192.png" />
+
+  <!-- Firebase Compat SDK -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+
+  <style>
+    :root {
+      --bg: #FFFFFF;
+      --surface: #F9FAFB;
+      --text: #111827;
+      --muted: #6B7280;
+      --border: #E5E7EB;
+      --primary: #4F46E5;
+      --primary-light: #EEF2FF;
+      --done: #10B981;
+      --done-bg: #ECFDF5;
+      --miss: #EF4444;
+      --miss-bg: #FEF2F2;
+      --exam-bg: #FEF3C7;
+      --exam-text: #92400E;
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+      html, body {
+      margin: 0;
+      padding: 0;
+      height: 100dvh;           /* 鎖定螢幕可視高度（相容手機工具列） */
+      overflow: hidden;         /* 徹底隱藏外層拉條 */
+      display: flex;
+      flex-direction: column;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang HK", "Microsoft JhengHei", sans-serif;
+    }
+
+    /* 頂部極簡導覽列 */
+      .topbar {
+      flex-shrink: 0;           /* 頂部列固定高度，不被壓縮 */
+      background: rgba(255, 255, 255, 0.96);
+      border-bottom: 1px solid var(--border);
+      padding: 8px 12px 6px;
+    }
+    .topbar-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .month-nav {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .month-title {
+      font-size: 1.25rem;
+      font-weight: 800;
+      min-width: 96px;
+      text-align: center;
+    }
+    .icon-btn {
+      border: 1px solid var(--border);
+      background: #fff;
+      color: var(--text);
+      border-radius: 10px;
+      padding: 5px 9px;
+      font-size: 0.85rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .icon-btn:disabled { opacity: 0.35; cursor: default; }
+
+    .sync-badge {
+      font-size: 0.7rem;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-weight: 700;
+      background: #F3F4F6;
+      color: #4B5563;
+      white-space: nowrap;
+    }
+    .sync-badge.ok { background: var(--done-bg); color: #059669; }
+    .sync-badge.syncing { background: #EFF6FF; color: #2563EB; }
+    .sync-badge.err { background: var(--miss-bg); color: #DC2626; }
+
+    .cd-strip {
+      display: flex;
+      gap: 6px;
+      margin-top: 6px;
+      overflow-x: auto;
+      padding-bottom: 2px;
+    }
+    .cd-pill {
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--primary-light);
+      color: var(--primary);
+      white-space: nowrap;
+    }
+    .cd-pill.exam {
+      background: var(--exam-bg);
+      color: var(--exam-text);
+    }
+
+    /* 滿版豎屏月曆 */
+      .cal-wrap {
+      flex: 1;                  /* 自動吃滿頂部列以外的全部剩餘高度 */
+      min-height: 0;            /* 關鍵：允許 Flexbox 內部縮放不撐開 */
+      width: 100%;
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 4px 6px 68px;    /* 底部預留給懸浮膠囊按鈕的空間 */
+      display: flex;
+      flex-direction: column;
+    }
+      .cal-weekdays {
+      flex-shrink: 0;
+      display: grid;
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      text-align: center;
+      font-size: 0.72rem;
+      font-weight: 700;
+      color: var(--muted);
+      padding: 4px 0;
+    }
+    .cal-weekdays div:first-child { color: #EF4444; }
+    .cal-weekdays div:last-child { color: #3B82F6; }
+
+      .cal-grid {
+      flex: 1;                  /* 月曆網格填滿剩餘高度 */
+      min-height: 0;
+      display: grid;
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      grid-auto-rows: minmax(0, 1fr);  /* 關鍵：每行高度自動均分，5行或6行都一頁過 */
+      border-top: 1px solid var(--border);
+      border-left: 1px solid var(--border);
+    }
+      .day-cell {
+      height: 100%;             /* 填滿被分配到的均分格高 */
+      min-height: 0;
+      min-width: 0;
+      overflow: hidden;
+      border-right: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+      padding: 3px 2px;
+      background: #fff;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      position: relative;
+    }
+    @media (max-width: 520px) {
+      .day-cell { height: 96px; padding: 3px 2px; }
+    }
+    .day-cell.empty {
+      background: #FAFAFA;
+      cursor: default;
+    }
+    .day-cell.selected {
+      box-shadow: inset 0 0 0 2px var(--primary);
+      z-index: 2;
+    }
+    .day-cell.has-exam {
+      background: #FFFBEB;
+    }
+
+    .cell-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 1px;
+    }
+    .day-num {
+      font-size: 0.8rem;
+      font-weight: 700;
+      width: 20px;
+      height: 20px;
+      line-height: 20px;
+      text-align: center;
+      border-radius: 6px;
+    }
+    .day-num.sun { color: #EF4444; }
+    .day-num.sat { color: #3B82F6; }
+    .day-num.today {
+      background: #111827;
+      color: #fff;
+    }
+
+    /* 格仔右上角：一眼看到 ✓ / ✗ / 進度 */
+    .status-badge {
+      font-size: 0.72rem;
+      font-weight: 900;
+      width: 17px;
+      height: 17px;
+      line-height: 17px;
+      text-align: center;
+      border-radius: 50%;
+    }
+    .status-badge.ok { background: var(--done); color: #fff; }
+    .status-badge.miss { background: var(--miss); color: #fff; }
+    .status-badge.part {
+      width: auto;
+      padding: 0 3px;
+      font-size: 0.62rem;
+      border-radius: 6px;
+      background: #E5E7EB;
+      color: #374151;
+    }
+
+    /* 格內任務色條（仿 Google Calendar 風格） */
+    .event-list {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      overflow: hidden;
+    }
+    .event-chip {
+      display: block;
+      width: 100%;
+      font-size: 0.63rem;
+      line-height: 1.25;
+      padding: 1px 3px;
+      border-radius: 3px;
+      border-left: 3px solid #4F46E5;
+      background: #F3F4F6;
+      color: #1F2937;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .event-chip.exam {
+      background: #FDE68A;
+      border-left-color: #D97706;
+      color: #92400E;
+      font-weight: 700;
+    }
+    .event-chip.done {
+      text-decoration: line-through;
+      opacity: 0.65;
+    }
+    .event-chip.miss {
+      background: var(--miss-bg);
+      color: #991B1B;
+    }
+    .more-tag {
+      font-size: 0.6rem;
+      color: var(--muted);
+      padding-left: 2px;
+      font-weight: 600;
+    }
+
+    /* 底部懸浮快速新增膠囊（仿截圖底部） */
+    .fab-bar {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: calc(100% - 28px);
+      max-width: 440px;
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 10px 16px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.12);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      cursor: pointer;
+      z-index: 30;
+    }
+    .fab-bar span { color: var(--muted); font-size: 0.9rem; font-weight: 600; }
+    .fab-plus {
+      font-size: 1.3rem;
+      font-weight: 700;
+      color: var(--primary);
+      line-height: 1;
+    }
+
+    /* 點擊日期後的懸浮詳情卡片（仿你第二張圖） */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(17, 24, 39, 0.35);
+      backdrop-filter: blur(2px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 14px;
+      z-index: 100;
+    }
+    .modal-backdrop.open { display: flex; }
+
+    .day-card {
+      background: #fff;
+      width: 100%;
+      max-width: 460px;
+      max-height: 86vh;
+      border-radius: 22px;
+      box-shadow: 0 18px 40px rgba(0,0,0,0.2);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .day-card-head {
+      padding: 16px 18px 10px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .day-card-title {
+      font-size: 1.25rem;
+      font-weight: 800;
+    }
+    .hours-badge {
+      font-size: 0.74rem;
+      font-weight: 700;
+      background: var(--surface);
+      padding: 4px 9px;
+      border-radius: 999px;
+      color: var(--muted);
+    }
+    .day-card-body {
+      padding: 12px 16px;
+      overflow-y: auto;
+      flex: 1;
+    }
+    .exam-banner {
+      background: var(--exam-bg);
+      color: var(--exam-text);
+      padding: 8px 12px;
+      border-radius: 10px;
+      font-size: 0.85rem;
+      font-weight: 700;
+      margin-bottom: 10px;
+    }
+
+    /* 詳情清單項目 */
+    .detail-item {
+      display: flex;
+      gap: 10px;
+      padding: 10px 0;
+      border-bottom: 1px solid #F3F4F6;
+      align-items: flex-start;
+    }
+    .detail-dur {
+      width: 46px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--muted);
+      padding-top: 2px;
+      flex-shrink: 0;
+    }
+    .detail-bar {
+      width: 4px;
+      border-radius: 4px;
+      align-self: stretch;
+      flex-shrink: 0;
+    }
+    .detail-main { flex: 1; min-width: 0; }
+    .detail-title {
+      font-size: 0.92rem;
+      font-weight: 700;
+      word-break: break-word;
+    }
+    .detail-item.done .detail-title { text-decoration: line-through; color: #059669; }
+    .detail-item.miss .detail-title { color: #DC2626; }
+    .detail-sub { font-size: 0.74rem; color: var(--muted); margin-top: 2px; }
+    .detail-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-top: 6px;
+    }
+    .act-btn {
+      border: 1px solid var(--border);
+      background: #fff;
+      border-radius: 8px;
+      padding: 3px 8px;
+      font-size: 0.75rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .act-btn.ok { color: #059669; border-color: #A7F3D0; background: var(--done-bg); }
+    .act-btn.no { color: #DC2626; border-color: #FECACA; background: var(--miss-bg); }
+    .act-btn.mv { color: #2563EB; border-color: #BFDBFE; background: #EFF6FF; }
+
+    /* 卡片內新增表單 */
+    .add-panel {
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+      padding: 12px 14px;
+    }
+    .form-row {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 6px;
+      flex-wrap: wrap;
+    }
+    .form-row select, .form-row input {
+      padding: 6px 8px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 0.84rem;
+      background: #fff;
+    }
+    .form-row input { flex: 1; min-width: 130px; }
+    .quick-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-bottom: 6px;
+    }
+    .q-tag {
+      font-size: 0.72rem;
+      padding: 3px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: #fff;
+      cursor: pointer;
+    }
+    .q-tag.active {
+      background: var(--primary);
+      color: #fff;
+      border-color: var(--primary);
+    }
+    .btn-primary {
+      background: var(--primary);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 7px 14px;
+      font-size: 0.84rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    /* 統計彈窗 */
+    .bar-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+      font-size: 0.82rem;
+    }
+    .bar-track {
+      flex: 1;
+      height: 12px;
+      background: #F3F4F6;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .bar-fill { height: 100%; border-radius: 999px; }
+  </style>
+</head>
+<body>
+  <!-- 頂部導覽列 -->
+  <div class="topbar">
+    <div class="topbar-row">
+      <div class="month-nav">
+        <button class="icon-btn" id="prevMonthBtn" onclick="changeMonth(-1)">◀</button>
+        <div class="month-title" id="calTitle">2027年1月</div>
+        <button class="icon-btn" id="nextMonthBtn" onclick="changeMonth(1)">▶</button>
+      </div>
+      <div style="display:flex; align-items:center; gap:5px;">
+        <span id="syncStatus" class="sync-badge">連線中</span>
+        <button class="icon-btn" onclick="openStats()" title="進度統計">📊</button>
+        <button class="icon-btn" onclick="exportData()" title="匯出備份">⬇</button>
+        <button class="icon-btn" onclick="document.getElementById('importFile').click()" title="匯入還原">⬆</button>
+        <input type="file" id="importFile" accept=".json" style="display:none" onchange="importData(event)" />
+      </div>
+    </div>
+    <div class="cd-strip">
+      <div class="cd-pill" id="dseCountdown">距離 DSE 開考：計算中...</div>
+      <div class="cd-pill exam" id="nextMilestone">下一個考試：計算中...</div>
+    </div>
+  </div>
+
+  <!-- 滿版豎屏月曆 -->
+  <div class="cal-wrap">
+    <div class="cal-weekdays">
+      <div>週日</div><div>週一</div><div>週二</div><div>週三</div><div>週四</div><div>週五</div><div>週六</div>
+    </div>
+    <div class="cal-grid" id="calGrid"></div>
+  </div>
+
+  <!-- 底部快速新增膠囊 -->
+  <div class="fab-bar" onclick="openDayModal(selectedDate)">
+    <span id="fabText">於 1月1日 加入</span>
+    <div class="fab-plus">＋</div>
+  </div>
+
+  <!-- 點擊某天彈出的詳情卡片 -->
+  <div class="modal-backdrop" id="dayModal" onclick="if(event.target===this) closeDayModal()">
+    <div class="day-card">
+      <div class="day-card-head">
+        <div>
+          <div class="day-card-title" id="modalDateTitle">1日 週五</div>
+          <div class="hours-badge" id="hoursSummary" style="margin-top:4px; display:inline-block;">預計 0m / 完成 0m</div>
+        </div>
+        <button class="icon-btn" onclick="closeDayModal()">✕</button>
+      </div>
+      <div class="day-card-body">
+        <div id="milestoneArea"></div>
+        <div id="taskList"></div>
+      </div>
+      <div class="add-panel">
+        <div class="form-row">
+          <select id="subjSelect" onchange="renderQuickTags()">
+            <option value="中文">中文</option>
+            <option value="英文">英文</option>
+            <option value="數學">數學</option>
+            <option value="M2">M2</option>
+            <option value="物理">物理</option>
+            <option value="ICT">ICT</option>
+            <option value="CSD">CSD</option>
+            <option value="其他">其他</option>
+          </select>
+          <select id="durationSelect"></select>
+          <select id="repeatSelect">
+            <option value="none">只限當天</option>
+            <option value="daily">每天重複</option>
+            <option value="weekday">逢一至五</option>
+          </select>
+        </div>
+        <div class="quick-tags" id="quickTags"></div>
+        <div class="form-row" style="margin-bottom:0;">
+          <input type="text" id="taskDetail" placeholder="補充進度（如：2023 P1、Ch.3）" />
+          <button class="btn-primary" onclick="addTask()">加入</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 統計彈窗 -->
+  <div class="modal-backdrop" id="statsModal" onclick="if(event.target===this) closeStats()">
+    <div class="day-card" style="padding:16px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+        <h3 style="margin:0;">📊 各科累計完成統計</h3>
+        <button class="icon-btn" onclick="closeStats()">✕</button>
+      </div>
+      <div id="statsContent"></div>
+    </div>
+  </div>
+
+  <script>
+    // ===== 1. Firebase 設定 =====
+    const firebaseConfig = {
+      apiKey: "AIzaSyCjfu9NqI-4G-hxja07dHZj32-Vm5_q-zc",
+      authDomain: "csd-timetable.firebaseapp.com",
+      databaseURL: "https://csd-timetable-default-rtdb.asia-southeast1.firebasedatabase.app",
+      projectId: "csd-timetable",
+      storageBucket: "csd-timetable.firebasestorage.app",
+      messagingSenderId: "811485419086",
+      appId: "1:811485419086:web:4828c7a03f90799592d51f"
+    };
+    const SYNC_PATH = 'rooms/dse-2027-carol/state';
+    const STORAGE_KEY = 'dse_planner_2027_v3';
+
+    let dbRef = null;
+    try {
+      firebase.initializeApp(firebaseConfig);
+      dbRef = firebase.database().ref(SYNC_PATH);
+    } catch (e) { console.error(e); }
+
+    const SUBJECT_COLORS = {
+      '中文': '#EF4444', '英文': '#3B82F6', '數學': '#10B981', 'M2': '#14B8A6',
+      '物理': '#8B5CF6', 'ICT': '#F59E0B', 'CSD': '#EC4899', '其他': '#6B7280'
+    };
+    const QUICK_PRESETS = {
+      '中文': ['閱讀理解', '課文', '作文 (短文)', '作文 (長文)', '作文 (大綱)', 'DSE/Mock', '自定義'],
+      '英文': ['閱讀理解', '背生字', '背句子', 'Listening', '作文 (短文)', '作文 (長文)', 'Speaking', 'DSE/Mock'],
+      '數學': ['MC', '短答/長答', 'DSE/Mock'],
+      'M2': ['MC', '短答/長答', 'DSE/Mock'],
+      '物理': ['MC', '短答/長答', 'DSE/Mock'],
+      'ICT': ['MC', '短答/長答', 'DSE/Mock'],
+      'CSD': ['小遊戲', 'MC', '短答/長答', 'DSE/Mock'],
+      '其他': ['溫習', 'Mock 檢討', '休息調整']
+    };
+    const EXAM_DATES = {
+      '2027-03-09': '英文口試開始',
+      '2027-04-08': '中文 (卷一、二)',
+      '2027-04-09': '英文 (卷一、二)',
+      '2027-04-10': '英文 (卷三聆聽)',
+      '2027-04-12': '數學必修',
+      '2027-04-13': 'CSD 公社',
+      '2027-04-17': 'ICT',
+      '2027-04-21': '物理 Physics',
+      '2027-04-23': 'M2'
+    };
+    const WEEKDAYS = ['週日', '週一', '週二', '週三', '週四', '週五', '週六'];
+
+    let state = { tasks: [], repeatStatus: {} };
+    let currentYear = 2027;
+    let currentMonth = 0; // 0=1月, 3=4月
+    let selectedDate = '2027-01-01';
+    let selectedPreset = '';
+
+    function setSyncUI(type, text) {
+      const el = document.getElementById('syncStatus');
+      el.className = 'sync-badge ' + type;
+      el.textContent = text;
+    }
+
+    function loadLocal() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && Array.isArray(parsed.tasks)) state = parsed;
+        }
+      } catch (e) {}
+    }
+
+    function saveAll() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      if (dbRef) {
+        setSyncUI('syncing', '同步中');
+        dbRef.set({ payload: state, updatedAt: Date.now() })
+          .then(() => setSyncUI('ok', '已同步'))
+          .catch(() => setSyncUI('err', '離線'));
+      }
+    }
+
+    function initFirebaseSync() {
+      if (!dbRef) return setSyncUI('err', '本機');
+      dbRef.on('value', (snap) => {
+        const val = snap.val();
+        if (val && val.payload) {
+          state = {
+            tasks: Array.isArray(val.payload.tasks) ? val.payload.tasks : [],
+            repeatStatus: val.payload.repeatStatus || {}
+          };
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+          renderCalendar();
+          if (document.getElementById('dayModal').classList.contains('open')) renderDayModal();
+          setSyncUI('ok', '已同步');
+        } else {
+          setSyncUI('ok', '就緒');
+        }
+      }, () => setSyncUI('err', '失敗'));
+    }
+
+    function fmtDate(y, m, d) {
+      return `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+    function fmtDuration(min) {
+      const h = Math.floor(min / 60), m = min % 60;
+      if (h > 0 && m > 0) return `${h}h${m}m`;
+      return h > 0 ? `${h}h` : `${m}m`;
+    }
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+    }
+
+    function getTasksForDate(dateStr) {
+      const d = new Date(dateStr + 'T00:00:00');
+      const dow = d.getDay();
+      return state.tasks.filter(t => {
+        if (t.repeat === 'none') return t.date === dateStr;
+        if (t.date > dateStr) return false;
+        if (t.repeat === 'daily') return true;
+        if (t.repeat === 'weekday') return dow >= 1 && dow <= 5;
+        return false;
+      }).map(t => {
+        const key = `${t.id}_${dateStr}`;
+        const status = t.repeat === 'none' ? (t.status || 'todo') : (state.repeatStatus[key] || 'todo');
+        return { ...t, displayStatus: status };
+      });
+    }
+
+    function initDurationOptions() {
+      const sel = document.getElementById('durationSelect');
+      sel.innerHTML = '';
+      for (let m = 15; m <= 480; m += 15) {
+        const opt = document.createElement('option');
+        opt.value = m;
+        opt.textContent = fmtDuration(m);
+        if (m === 60) opt.selected = true;
+        sel.appendChild(opt);
+      }
+    }
+
+    function renderQuickTags() {
+      const subj = document.getElementById('subjSelect').value;
+      const tags = QUICK_PRESETS[subj] || [];
+      selectedPreset = tags[0] || '';
+      document.getElementById('quickTags').innerHTML = tags.map((tag, i) =>
+        `<span class="q-tag ${i === 0 ? 'active' : ''}" onclick="selectTag(this, '${tag}')">${tag}</span>`
+      ).join('');
+    }
+    function selectTag(el, tag) {
+      selectedPreset = tag;
+      document.querySelectorAll('.q-tag').forEach(x => x.classList.remove('active'));
+      el.classList.add('active');
+    }
+
+    function updateCountdowns() {
+      const today = new Date(); today.setHours(0, 0, 0, 0);
+      const diff = Math.ceil((new Date('2027-04-08T00:00:00') - today) / 86400000);
+      document.getElementById('dseCountdown').textContent = diff > 0 ? `DSE 倒數 ${diff} 天` : 'DSE 考試期';
+      const upcoming = Object.keys(EXAM_DATES).sort().find(d => new Date(d + 'T00:00:00') >= today);
+      if (upcoming) {
+        const uDiff = Math.ceil((new Date(upcoming + 'T00:00:00') - today) / 86400000);
+        document.getElementById('nextMilestone').textContent = `${EXAM_DATES[upcoming]} (${uDiff}天)`;
+      } else {
+        document.getElementById('nextMilestone').textContent = '考試全部完成';
+      }
+    }
+
+    function changeMonth(delta) {
+      const next = currentMonth + delta;
+      if (next < 0 || next > 3) return;
+      currentMonth = next;
+      renderCalendar();
+    }
+
+    function renderCalendar() {
+      document.getElementById('calTitle').textContent = `${currentYear}年${currentMonth + 1}月`;
+      document.getElementById('prevMonthBtn').disabled = currentMonth === 0;
+      document.getElementById('nextMonthBtn').disabled = currentMonth === 3;
+
+      const [, m, d] = selectedDate.split('-');
+      document.getElementById('fabText').textContent = `於 ${Number(m)}月${Number(d)}日 加入`;
+
+      const grid = document.getElementById('calGrid');
+      grid.innerHTML = '';
+
+      const firstDay = new Date(currentYear, currentMonth, 1).getDay();
+      const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
+
+      for (let i = 0; i < firstDay; i++) {
+        const e = document.createElement('div');
+        e.className = 'day-cell empty';
+        grid.appendChild(e);
+      }
+
+      for (let day = 1; day <= daysInMonth; day++) {
+        const dateStr = fmtDate(currentYear, currentMonth, day);
+        const dow = new Date(dateStr + 'T00:00:00').getDay();
+        const tasks = getTasksForDate(dateStr);
+        const exam = EXAM_DATES[dateStr];
+
+        const doneCount = tasks.filter(t => t.displayStatus === 'done').length;
+        const missCount = tasks.filter(t => t.displayStatus === 'miss').length;
+
+        // 右上角狀態符號：全部完成 ✓、有打叉/未做 ✗、其餘顯示 完成/總數
+        let badgeHtml = '';
+        if (tasks.length > 0) {
+          if (doneCount === tasks.length) {
+            badgeHtml = `<span class="status-badge ok">✓</span>`;
+          } else if (missCount > 0) {
+            badgeHtml = `<span class="status-badge miss">✗</span>`;
+          } else {
+            badgeHtml = `<span class="status-badge part">${doneCount}/${tasks.length}</span>`;
+          }
+        }
+
+        // 格子內色條（最多顯示 3 條，多出的顯示 +N）
+        const chips = [];
+        if (exam) {
+          chips.push(`<div class="event-chip exam">${escapeHtml(exam)}</div>`);
+        }
+        tasks.forEach(t => {
+          const color = SUBJECT_COLORS[t.subject] || '#6B7280';
+          const cls = t.displayStatus === 'done' ? 'done' : (t.displayStatus === 'miss' ? 'miss' : '');
+          const label = `${t.subject}·${t.tag}`;
+          chips.push(`<div class="event-chip ${cls}" style="border-left-color:${color}">${escapeHtml(label)}</div>`);
+        });
+        const visible = chips.slice(0, 3).join('');
+        const more = chips.length > 3 ? `<div class="more-tag">+${chips.length - 3} 項</div>` : '';
+
+        const cell = document.createElement('div');
+        cell.className = 'day-cell' + (dateStr === selectedDate ? ' selected' : '') + (exam ? ' has-exam' : '');
+        cell.onclick = () => { selectedDate = dateStr; renderCalendar(); openDayModal(dateStr); };
+
+        const numCls = 'day-num' + (dow === 0 ? ' sun' : (dow === 6 ? ' sat' : ''));
+        cell.innerHTML = `
+          <div class="cell-head">
+            <span class="${numCls}">${day}</span>
+            ${badgeHtml}
+          </div>
+          <div class="event-list">${visible}${more}</div>
+        `;
+        grid.appendChild(cell);
+      }
+    }
+
+    function openDayModal(dateStr) {
+      selectedDate = dateStr;
+      renderDayModal();
+      document.getElementById('dayModal').classList.add('open');
+    }
+    function closeDayModal() {
+      document.getElementById('dayModal').classList.remove('open');
+    }
+
+    function renderDayModal() {
+      const dObj = new Date(selectedDate + 'T00:00:00');
+      document.getElementById('modalDateTitle').textContent = `${dObj.getMonth() + 1}月${dObj.getDate()}日 ${WEEKDAYS[dObj.getDay()]}`;
+
+      const mArea = document.getElementById('milestoneArea');
+      mArea.innerHTML = EXAM_DATES[selectedDate] ? `<div class="exam-banner">📌 考試：${EXAM_DATES[selectedDate]}</div>` : '';
+
+      const tasks = getTasksForDate(selectedDate);
+      const totalMin = tasks.reduce((s, t) => s + (Number(t.durationMin) || 0), 0);
+      const doneMin = tasks.filter(t => t.displayStatus === 'done').reduce((s, t) => s + (Number(t.durationMin) || 0), 0);
+      document.getElementById('hoursSummary').textContent = `預計 ${fmtDuration(totalMin)} / 完成 ${fmtDuration(doneMin)}`;
+
+      const list = document.getElementById('taskList');
+      if (tasks.length === 0) {
+        list.innerHTML = `<div style="text-align:center;color:var(--muted);padding:20px 0;font-size:0.88rem;">這天未安排任務，從下方加入吧！</div>`;
+        return;
+      }
+
+      list.innerHTML = tasks.map(t => {
+        const color = SUBJECT_COLORS[t.subject] || '#6B7280';
+        const title = t.detail ? `${t.tag} — ${t.detail}` : t.tag;
+        const rep = t.repeat === 'daily' ? '每天' : (t.repeat === 'weekday' ? '一至五' : '');
+        return `
+          <div class="detail-item ${t.displayStatus === 'done' ? 'done' : (t.displayStatus === 'miss' ? 'miss' : '')}">
+            <div class="detail-dur">${fmtDuration(Number(t.durationMin) || 0)}</div>
+            <div class="detail-bar" style="background:${color}"></div>
+            <div class="detail-main">
+              <div class="detail-title">${escapeHtml(t.subject)}｜${escapeHtml(title)}</div>
+              <div class="detail-sub">${rep ? `🔁 ${rep}` : '單日任務'}</div>
+              <div class="detail-actions">
+                <button class="act-btn ok" onclick="setStatus('${t.id}', 'done')">✓ 完成</button>
+                <button class="act-btn no" onclick="setStatus('${t.id}', 'miss')">✗ 未做</button>
+                ${t.repeat === 'none' ? `<button class="act-btn mv" onclick="moveTomorrow('${t.id}')">→ 順延</button>` : ''}
+                <button class="act-btn" onclick="deleteTask('${t.id}')">刪除</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function addTask() {
+      const subject = document.getElementById('subjSelect').value;
+      const durationMin = Number(document.getElementById('durationSelect').value);
+      const repeat = document.getElementById('repeatSelect').value;
+      const detail = document.getElementById('taskDetail').value.trim();
+
+      state.tasks.push({
+        id: 't_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        date: selectedDate, subject, tag: selectedPreset || '溫習',
+        detail, durationMin, repeat, status: 'todo'
+      });
+      document.getElementById('taskDetail').value = '';
+      saveAll();
+      renderCalendar();
+      renderDayModal();
+    }
+
+    function setStatus(id, status) {
+      const task = state.tasks.find(t => t.id === id);
+      if (!task) return;
+      if (task.repeat === 'none') {
+        task.status = task.status === status ? 'todo' : status;
+      } else {
+        const key = `${id}_${selectedDate}`;
+        state.repeatStatus[key] = state.repeatStatus[key] === status ? 'todo' : status;
+      }
+      saveAll();
+      renderCalendar();
+      renderDayModal();
+    }
+
+    function moveTomorrow(id) {
+      const task = state.tasks.find(t => t.id === id);
+      if (!task || task.repeat !== 'none') return;
+      const d = new Date(task.date + 'T00:00:00');
+      d.setDate(d.getDate() + 1);
+      const nextStr = fmtDate(d.getFullYear(), d.getMonth(), d.getDate());
+      if (nextStr <= '2027-04-30') {
+        task.date = nextStr;
+        task.status = 'todo';
+        saveAll();
+        renderCalendar();
+        renderDayModal();
+      }
+    }
+
+    function deleteTask(id) {
+      state.tasks = state.tasks.filter(t => t.id !== id);
+      saveAll();
+      renderCalendar();
+      renderDayModal();
+    }
+
+    function openStats() {
+      const counts = {};
+      Object.keys(SUBJECT_COLORS).forEach(s => counts[s] = 0);
+      state.tasks.forEach(t => { if (t.repeat === 'none' && t.status === 'done') counts[t.subject]++; });
+      Object.entries(state.repeatStatus).forEach(([k, v]) => {
+        if (v === 'done') {
+          const t = state.tasks.find(x => x.id === k.split('_2027-')[0]);
+          if (t) counts[t.subject]++;
+        }
+      });
+      const max = Math.max(1, ...Object.values(counts));
+      document.getElementById('statsContent').innerHTML = Object.entries(counts).map(([s, c]) => `
+        <div class="bar-row">
+          <span style="width:44px;font-weight:700;">${s}</span>
+          <div class="bar-track"><div class="bar-fill" style="width:${(c/max)*100}%;background:${SUBJECT_COLORS[s]}"></div></div>
+          <span style="width:46px;text-align:right;">${c} 次</span>
+        </div>
+      `).join('');
+      document.getElementById('statsModal').classList.add('open');
+    }
+    function closeStats() { document.getElementById('statsModal').classList.remove('open'); }
+
+    function exportData() {
+      const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `dse-planner-backup-${new Date().toISOString().slice(0,10)}.json`;
+      a.click();
+    }
+    function importData(e) {
+      const file = e.target.files[0]; if (!file) return;
+      const r = new FileReader();
+      r.onload = () => {
+        try {
+          const p = JSON.parse(r.result);
+          if (p && Array.isArray(p.tasks)) {
+            state = p; saveAll(); renderCalendar(); alert('匯入成功並已同步！');
+          }
+        } catch { alert('備份檔格式錯誤'); }
+      };
+      r.readAsText(file);
+    }
+
+    loadLocal();
+    initDurationOptions();
+    renderQuickTags();
+    updateCountdowns();
+    renderCalendar();
+    initFirebaseSync();
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+  </script>
+</body>
+</html>
